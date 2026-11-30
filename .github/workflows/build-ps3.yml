@@ -30,10 +30,10 @@ jobs:
       - name: Run Il2CppDumper
         run: |
           mkdir -p tools/dumper && cd tools/dumper
-          wget -q https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip
-          unzip -q Il2CppDumper-net6-v6.7.46.zip
-          chmod +x Il2CppDumper
-          ./Il2CppDumper \
+          wget -q https://github.com/MlgmXyysd/Il2CppDumper-Standalone/releases/download/v6.7.41-standalone/Il2CppDumper-linux-v6.7.41.zip
+          unzip -q Il2CppDumper-linux-v6.7.41.zip
+          chmod +x x64/Il2CppDumper
+          ./x64/Il2CppDumper \
             ../../work/input/libil2cpp.so \
             ../../work/input/assets/bin/Data/Managed/Metadata/global-metadata.dat \
             ../../work/dump_out/
