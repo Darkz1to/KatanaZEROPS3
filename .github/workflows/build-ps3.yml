@@ -30,10 +30,17 @@ jobs:
       - name: Run Il2CppDumper
         run: |
           mkdir -p tools/dumper && cd tools/dumper
-          wget -q https://github.com/MlgmXyysd/Il2CppDumper-Standalone/releases/download/v6.7.41-standalone/Il2CppDumper-linux-v6.7.41.zip
-          unzip -q Il2CppDumper-linux-v6.7.41.zip
-          chmod +x x64/Il2CppDumper
-          ./x64/Il2CppDumper \
+          curl -s https://api.github.com/repos/MlgmXyysd/Il2CppDumper-Standalone/releases/latest \
+            | jq -r '.assets[] | select(.name | test("linux"; "i")) | .browser_download_url' \
+            | head -n 1 \
+            | xargs wget -O dumper.zip
+          unzip -q dumper.zip
+          DUMPER_BIN=$(find . -type f -name "*Il2CppDumper*" ! -name "*.zip" ! -name "*.json" | grep -E "x64|x86_64|linux" | head -n 1)
+          if [ -z "$DUMPER_BIN" ]; then
+            DUMPER_BIN=$(find . -type f -name "*Il2CppDumper*" ! -name "*.zip" ! -name "*.json" | head -n 1)
+          fi
+          chmod +x "$DUMPER_BIN"
+          "$DUMPER_BIN" \
             ../../work/input/libil2cpp.so \
             ../../work/input/assets/bin/Data/Managed/Metadata/global-metadata.dat \
             ../../work/dump_out/
