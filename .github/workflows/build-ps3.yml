@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'Nameless-Souce.zip'
+      - 'assets.zip'
+      - 'libs.zip'
       - '.github/workflows/build.yml'
 
 jobs:
@@ -20,10 +21,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y unzip wget curl jq libicu-dev
 
-      - name: Unpack Nameless-Souce.zip
+      - name: Unpack assets.zip and libs.zip
         run: |
           mkdir -p work/input work/dump_out work/assets_out
-          unzip -q Nameless-Souce.zip -d work/input
+          unzip -q assets.zip -d work/input
+          unzip -q libs.zip -d work/input
 
       - name: Run Il2CppDumper
         run: |
@@ -32,7 +34,7 @@ jobs:
           unzip -q Il2CppDumper-net6-v6.7.46.zip
           chmod +x Il2CppDumper
           ./Il2CppDumper \
-            ../../work/input/lib/arm64-v8a/libil2cpp.so \
+            ../../work/input/libil2cpp.so \
             ../../work/input/assets/bin/Data/Managed/Metadata/global-metadata.dat \
             ../../work/dump_out/
 
