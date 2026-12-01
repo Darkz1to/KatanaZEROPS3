@@ -1,103 +1,139 @@
-name: Extract Nameless Cat Assets & Dump
+name: Build PS3 a partir do ZIP
+
+# Como usar (celular):
+#  1) Suba o .zip do projeto neste repositório (pode ficar na raiz).
+#  2) Aba Actions > "Build PS3 a partir do ZIP" > Run workflow.
+#  3) Quando terminar, baixe o .pkg na aba Releases.
 
 on:
   workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Caminho do zip (deixe vazio para usar o primeiro .zip do repositório)"
+        required: false
+        default: ""
   push:
     paths:
-      - 'assets.zip'
-      - 'libs.zip'
-      - '.github/workflows/build.yml'
+      - "**.zip"
+
+permissions:
+  contents: write
 
 jobs:
-  extract-and-dump:
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Localizar o zip
         run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip wget curl jq libicu-dev
-
-      - name: Unpack assets.zip and libs.zip
-        run: |
-          mkdir -p work/input work/dump_out work/assets_out
-          unzip -q assets.zip -d work/input
-          unzip -q libs.zip -d work/input
-
-      - name: Run Il2CppDumper
-        run: |
-          mkdir -p tools/dumper && cd tools/dumper
-          curl -s https://api.github.com/repos/MlgmXyysd/Il2CppDumper-Standalone/releases/latest \
-            | jq -r '.assets[] | select(.name | test("linux"; "i")) | .browser_download_url' \
-            | head -n 1 \
-            | xargs wget -O dumper.zip
-          unzip -q dumper.zip
-          DUMPER_BIN=$(find . -type f -name "*Il2CppDumper*" ! -name "*.zip" ! -name "*.json" | grep -E "x64|x86_64|linux" | head -n 1)
-          if [ -z "$DUMPER_BIN" ]; then
-            DUMPER_BIN=$(find . -type f -name "*Il2CppDumper*" ! -name "*.zip" ! -name "*.json" | head -n 1)
+          ZIP="${{ inputs.zip_path }}"
+          if [ -z "$ZIP" ]; then ZIP="$(git ls-files '*.zip' | head -n1)"; fi
+          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+            echo "::error::Nenhum .zip encontrado no repositório. Suba o zip do projeto e rode de novo."
+            exit 1
           fi
-          chmod +x "$DUMPER_BIN"
-          "$DUMPER_BIN" \
-            ../../work/input/libil2cpp.so \
-            ../../work/input/assets/bin/Data/Managed/Metadata/global-metadata.dat \
-            ../../work/dump_out/
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
 
-      - name: Extract Assets with UnityPy
+      - name: Extrair e analisar o zip
         run: |
-          python3 -m pip install --upgrade pip
-          pip install UnityPy Pillow
-          cat << 'EOF' > extract.py
-          import os
-          import json
-          import UnityPy
+          rm -rf work && mkdir work
+          unzip -q "$ZIP" -d work -x '__MACOSX/*'
+          MK="$(find work -maxdepth 3 -name Makefile -not -path '*/__MACOSX/*' | head -n1)"
+          if [ -z "$MK" ]; then echo "::error::Nenhum Makefile dentro do zip."; exit 1; fi
+          ROOT="$(dirname "$MK")"
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
 
-          src_dir = "work/input/assets/bin/Data"
-          out_dir = "work/assets_out"
-          os.makedirs(f"{out_dir}/sprites", exist_ok=True)
-          os.makedirs(f"{out_dir}/audio", exist_ok=True)
-          os.makedirs(f"{out_dir}/data", exist_ok=True)
+          {
+            echo "## Análise do zip"
+            echo ""
+            echo "- Arquivo: \`$ZIP\` ($(du -h "$ZIP" | cut -f1))"
+            echo "- Raiz do projeto: \`${ROOT#work/}\`"
+            echo "- Arquivos: $(find "$ROOT" -type f | wc -l)"
+            echo "- Arquivos .c: $(find "$ROOT/source" -name '*.c' 2>/dev/null | wc -l)"
+            echo ""
+            echo "### Arquivos obrigatórios"
+            for f in Makefile sfo.xml ICON0.PNG source/main.c source/scene.c include/scene.h data/assets.bin; do
+              if [ -f "$ROOT/$f" ]; then echo "- OK  \`$f\` ($(du -h "$ROOT/$f" | cut -f1))"; else echo "- FALTANDO  \`$f\`"; fi
+            done
+            echo ""
+            if [ -f "$ROOT/data/assets.bin" ]; then
+              MAGIC="$(head -c4 "$ROOT/data/assets.bin")"
+              if [ "$MAGIC" = "ASTR" ]; then echo "- assets.bin: cabeçalho válido"; else echo "- assets.bin: cabeçalho INVÁLIDO"; fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          env = UnityPy.load(src_dir)
-          for obj in env.objects:
-              if obj.type.name in ["Texture2D", "Sprite"]:
-                  data = obj.read()
-                  name = getattr(data, "m_Name", f"tex_{obj.path_id}")
-                  if hasattr(data, "image") and data.image:
-                      data.image.save(f"{out_dir}/sprites/{name}_{obj.path_id}.png")
-              elif obj.type.name == "AudioClip":
-                  data = obj.read()
-                  for name, audio_data in data.samples.items():
-                      with open(f"{out_dir}/audio/{name}", "wb") as f:
-                          f.write(audio_data)
-              elif obj.type.name == "TextAsset":
-                  data = obj.read()
-                  name = getattr(data, "m_Name", f"text_{obj.path_id}")
-                  with open(f"{out_dir}/data/{name}.txt", "wb") as f:
-                      f.write(bytes(data.m_Script, "utf-8", errors="surrogateescape"))
-              elif obj.type.name == "MonoBehaviour":
-                  try:
-                      tree = obj.read_typetree()
-                      name = tree.get("m_Name") or f"mono_{obj.path_id}"
-                      with open(f"{out_dir}/data/{name}_{obj.path_id}.json", "w", encoding="utf-8") as f:
-                          json.dump(tree, f, indent=2, ensure_ascii=False, default=str)
-                  except Exception:
-                      pass
-          EOF
-          python3 extract.py
+          # checagem rápida no PC: compila o motor e carrega os assets
+          if [ -f "$ROOT/source/scene.c" ] && [ -f "$ROOT/tools/test_main.c" ]; then
+            if gcc -O2 -Wall -I"$ROOT/include" "$ROOT/tools/test_main.c" "$ROOT/source/scene.c" -o /tmp/scene_test -lm 2> /tmp/gcc.log; then
+              OUT="$(/tmp/scene_test "$ROOT/data/assets.bin" /tmp/frame 0 0 2>&1 || true)"
+              {
+                echo "### Teste do motor (PC)"
+                echo '```'
+                echo "$OUT"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo "### Teste do motor (PC): ERRO de compilação"
+                echo '```'
+                head -n 30 /tmp/gcc.log
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
 
-      - name: Package Results
+      - name: Compilar (.self e .pkg) com ps3dev
         run: |
-          mkdir -p release_bundle
-          cp work/dump_out/dump.cs release_bundle/
-          cp -r work/assets_out/* release_bundle/
-          zip -rq NamelessCat_Extracted.zip release_bundle/
+          set +e
+          docker pull ps3dev/ps3dev:latest > /dev/null
+          docker run --rm --entrypoint /bin/sh \
+            -v "$PWD/$ROOT":/work -w /work \
+            ps3dev/ps3dev:latest \
+            -c 'echo "PS3DEV=$PS3DEV PSL1GHT=$PSL1GHT"; make && make pkg' 2>&1 | tee build.log
+          STATUS=${PIPESTATUS[0]}
+          sudo chown -R "$(id -u):$(id -g)" "$ROOT"
+          echo "STATUS=$STATUS" >> "$GITHUB_ENV"
+          {
+            echo ""
+            echo "## Compilação"
+            if [ "$STATUS" = "0" ]; then
+              echo "Sucesso."
+              ls -lh "$ROOT"/*.pkg "$ROOT"/*.self 2>/dev/null | awk '{print "- " $9 " (" $5 ")"}'
+            else
+              echo "FALHOU (código $STATUS). Últimas linhas do log:"
+              echo '```'
+              tail -n 40 build.log
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
 
-      - name: Upload Extracted Bundle
+      - name: Guardar log e arquivos como artefato
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: NamelessCat-Extracted
-          path: NamelessCat_Extracted.zip
-          retention-days: 7
+          name: asteria-build
+          if-no-files-found: ignore
+          path: |
+            build.log
+            work/**/*.pkg
+            work/**/*.self
+
+      - name: Publicar Release (fácil de baixar no celular)
+        if: env.STATUS == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "Asteria build ${{ github.run_number }}" \
+            --notes "Build automático a partir de \`$ZIP\`." \
+            "$ROOT"/*.pkg "$ROOT"/*.self build.log
+
+      - name: Falhar se a compilação falhou
+        if: env.STATUS != '0'
+        run: |
+          echo "::error::A compilação falhou. Veja o log no resumo do job."
+          exit 1
+          
