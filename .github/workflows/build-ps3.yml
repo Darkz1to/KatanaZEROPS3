@@ -83,14 +83,27 @@ jobs:
             fi
           fi
 
+      - name: Escolher imagem Docker do ps3dev
+        run: |
+          IMG=""
+          for CAND in ghcr.io/altps3/ps3dev:latest hldtux/ps3dev:latest; do
+            echo "Tentando $CAND ..."
+            if docker pull "$CAND"; then IMG="$CAND"; break; fi
+          done
+          if [ -z "$IMG" ]; then
+            echo "::error::Nenhuma imagem do ps3dev pôde ser baixada (ghcr.io/altps3/ps3dev, hldtux/ps3dev)."
+            exit 1
+          fi
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          echo "Imagem usada: \`$IMG\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Compilar (.self e .pkg) com ps3dev
         run: |
           set +e
-          docker pull ps3dev/ps3dev:latest > /dev/null
           docker run --rm --entrypoint /bin/sh \
             -v "$PWD/$ROOT":/work -w /work \
-            ps3dev/ps3dev:latest \
-            -c 'echo "PS3DEV=$PS3DEV PSL1GHT=$PSL1GHT"; make && make pkg' 2>&1 | tee build.log
+            "$IMG" \
+            -c 'export PS3DEV="${PS3DEV:-/usr/local/ps3dev}"; export PSL1GHT="${PSL1GHT:-$PS3DEV}"; export PATH="$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin"; echo "PS3DEV=$PS3DEV PSL1GHT=$PSL1GHT"; ls "$PSL1GHT/ppu_rules" && make && make pkg' 2>&1 | tee build.log
           STATUS=${PIPESTATUS[0]}
           sudo chown -R "$(id -u):$(id -g)" "$ROOT"
           echo "STATUS=$STATUS" >> "$GITHUB_ENV"
