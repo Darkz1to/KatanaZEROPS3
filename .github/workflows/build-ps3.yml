@@ -1,152 +1,17 @@
-name: Build PS3 a partir do ZIP
-
-# Como usar (celular):
-#  1) Suba o .zip do projeto neste repositório (pode ficar na raiz).
-#  2) Aba Actions > "Build PS3 a partir do ZIP" > Run workflow.
-#  3) Quando terminar, baixe o .pkg na aba Releases.
-
-on:
-  workflow_dispatch:
-    inputs:
-      zip_path:
-        description: "Caminho do zip (deixe vazio para usar o primeiro .zip do repositório)"
-        required: false
-        default: ""
-  push:
-    paths:
-      - "**.zip"
-
-permissions:
-  contents: write
-
+name: Build PKG
+on: [workflow_dispatch, push]
 jobs:
   build:
     runs-on: ubuntu-latest
+    container: ps3dev/ps3dev:latest   # confirme que a imagem existe e tem tiny3d/pngdec
     steps:
       - uses: actions/checkout@v4
-
-      - name: Localizar o zip
+      - name: Descompactar e compilar
         run: |
-          ZIP="${{ inputs.zip_path }}"
-          if [ -z "$ZIP" ]; then ZIP="$(git ls-files '*.zip' | head -n1)"; fi
-          if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
-            echo "::error::Nenhum .zip encontrado no repositório. Suba o zip do projeto e rode de novo."
-            exit 1
-          fi
-          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
-
-      - name: Extrair e analisar o zip
-        run: |
-          rm -rf work && mkdir work
-          unzip -q "$ZIP" -d work -x '__MACOSX/*'
-          MK="$(find work -maxdepth 3 -name Makefile -not -path '*/__MACOSX/*' | head -n1)"
-          if [ -z "$MK" ]; then echo "::error::Nenhum Makefile dentro do zip."; exit 1; fi
-          ROOT="$(dirname "$MK")"
-          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
-
-          {
-            echo "## Análise do zip"
-            echo ""
-            echo "- Arquivo: \`$ZIP\` ($(du -h "$ZIP" | cut -f1))"
-            echo "- Raiz do projeto: \`${ROOT#work/}\`"
-            echo "- Arquivos: $(find "$ROOT" -type f | wc -l)"
-            echo "- Arquivos .c: $(find "$ROOT/source" -name '*.c' 2>/dev/null | wc -l)"
-            echo ""
-            echo "### Arquivos obrigatórios"
-            for f in Makefile sfo.xml ICON0.PNG source/main.c source/scene.c include/scene.h data/assets.bin; do
-              if [ -f "$ROOT/$f" ]; then echo "- OK  \`$f\` ($(du -h "$ROOT/$f" | cut -f1))"; else echo "- FALTANDO  \`$f\`"; fi
-            done
-            echo ""
-            if [ -f "$ROOT/data/assets.bin" ]; then
-              MAGIC="$(head -c4 "$ROOT/data/assets.bin")"
-              if [ "$MAGIC" = "ASTR" ]; then echo "- assets.bin: cabeçalho válido"; else echo "- assets.bin: cabeçalho INVÁLIDO"; fi
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          # checagem rápida no PC: compila o motor e carrega os assets
-          if [ -f "$ROOT/source/scene.c" ] && [ -f "$ROOT/tools/test_main.c" ]; then
-            if gcc -O2 -Wall -I"$ROOT/include" "$ROOT/tools/test_main.c" "$ROOT/source/scene.c" -o /tmp/scene_test -lm 2> /tmp/gcc.log; then
-              OUT="$(/tmp/scene_test "$ROOT/data/assets.bin" /tmp/frame 0 0 2>&1 || true)"
-              {
-                echo "### Teste do motor (PC)"
-                echo '```'
-                echo "$OUT"
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            else
-              {
-                echo "### Teste do motor (PC): ERRO de compilação"
-                echo '```'
-                head -n 30 /tmp/gcc.log
-                echo '```'
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-
-      - name: Escolher imagem Docker do ps3dev
-        run: |
-          IMG=""
-          for CAND in ghcr.io/altps3/ps3dev:latest hldtux/ps3dev:latest; do
-            echo "Tentando $CAND ..."
-            if docker pull "$CAND"; then IMG="$CAND"; break; fi
-          done
-          if [ -z "$IMG" ]; then
-            echo "::error::Nenhuma imagem do ps3dev pôde ser baixada (ghcr.io/altps3/ps3dev, hldtux/ps3dev)."
-            exit 1
-          fi
-          echo "IMG=$IMG" >> "$GITHUB_ENV"
-          echo "Imagem usada: \`$IMG\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Compilar (.self e .pkg) com ps3dev
-        run: |
-          set +e
-          docker run --rm --entrypoint /bin/sh \
-            -v "$PWD/$ROOT":/work -w /work \
-            "$IMG" \
-            -c 'export PS3DEV="${PS3DEV:-/usr/local/ps3dev}"; export PSL1GHT="${PSL1GHT:-$PS3DEV}"; export PATH="$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin"; echo "PS3DEV=$PS3DEV PSL1GHT=$PSL1GHT"; ls "$PSL1GHT/ppu_rules" && make && make pkg' 2>&1 | tee build.log
-          STATUS=${PIPESTATUS[0]}
-          sudo chown -R "$(id -u):$(id -g)" "$ROOT"
-          echo "STATUS=$STATUS" >> "$GITHUB_ENV"
-          {
-            echo ""
-            echo "## Compilação"
-            if [ "$STATUS" = "0" ]; then
-              echo "Sucesso."
-              ls -lh "$ROOT"/*.pkg "$ROOT"/*.self 2>/dev/null | awk '{print "- " $9 " (" $5 ")"}'
-            else
-              echo "FALHOU (código $STATUS). Últimas linhas do log:"
-              echo '```'
-              tail -n 40 build.log
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 0
-
-      - name: Guardar log e arquivos como artefato
-        if: always()
-        uses: actions/upload-artifact@v4
+          apt-get update -qq && apt-get install -y -qq unzip zip || true
+          mkdir -p build && unzip -o source.zip -d build
+          cd build && make pkg
+      - uses: actions/upload-artifact@v4
         with:
-          name: asteria-build
-          if-no-files-found: ignore
-          path: |
-            build.log
-            work/**/*.pkg
-            work/**/*.self
-
-      - name: Publicar Release (fácil de baixar no celular)
-        if: env.STATUS == '0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" \
-            --title "Asteria build ${{ github.run_number }}" \
-            --notes "Build automático a partir de \`$ZIP\`." \
-            "$ROOT"/*.pkg "$ROOT"/*.self build.log
-
-      - name: Falhar se a compilação falhou
-        if: env.STATUS != '0'
-        run: |
-          echo "::error::A compilação falhou. Veja o log no resumo do job."
-          exit 1
-          
+          name: KatanaZERO-PS3-PKG
+          path: build/KatanaZERO-PS3.pkg
