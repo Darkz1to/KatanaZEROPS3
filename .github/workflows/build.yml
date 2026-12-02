@@ -5,16 +5,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Descompactar
+      - name: Descompactar e corrigir
         run: |
-          ls -la
           mkdir -p build && unzip -o source.zip -d build
           sed -i 's/p\.attr = 0;/p.attrib = 0;/' build/source/audio.cpp
-          grep -n "attrib" build/source/audio.cpp
+          sed -i 's/^LIBS .*/LIBS     := -ltiny3d -lpngdec -laudio -lsysmodule -lsysutil -lio -lrsx -lgcm_sys -lm/' build/Makefile
+          grep -n "^LIBS" build/Makefile
       - name: Compilar (container ps3devextra)
         run: |
           docker pull flipacholas/ps3devextra:latest
-          docker run --rm -v "$PWD/build:/src" -w /src flipacholas/ps3devextra:latest make pkg
+          docker run --rm -v "$PWD/build:/src" -w /src flipacholas/ps3devextra:latest sh -c 'make pkg || (echo "=== LIBS ==="; ls /usr/local/ps3dev/ppu/lib /usr/local/ps3dev/portlibs/ppu/lib; exit 1)'
           ls -la build
       - uses: actions/upload-artifact@v4
         with:
