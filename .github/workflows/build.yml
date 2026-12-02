@@ -6,7 +6,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Descompactar
-        run: mkdir -p build && unzip -o source.zip -d build
+        run: |
+          ls -la
+          mkdir -p build && unzip -o source.zip -d build
+          sed -i 's/p\.attr = 0;/p.attrib = 0;/' build/source/audio.cpp
+          grep -n "attrib" build/source/audio.cpp
       - name: Compilar (container ps3devextra)
         run: |
           docker pull flipacholas/ps3devextra:latest
