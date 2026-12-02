@@ -3,14 +3,15 @@ on: [workflow_dispatch, push]
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: ps3dev/ps3dev:latest   # confirme que a imagem existe e tem tiny3d/pngdec
     steps:
       - uses: actions/checkout@v4
-      - name: Descompactar e compilar
+      - name: Descompactar
+        run: mkdir -p build && unzip -o source.zip -d build
+      - name: Compilar (container ps3devextra)
         run: |
-          apt-get update -qq && apt-get install -y -qq unzip zip || true
-          mkdir -p build && unzip -o source.zip -d build
-          cd build && make pkg
+          docker pull flipacholas/ps3devextra:latest
+          docker run --rm -v "$PWD/build:/src" -w /src flipacholas/ps3devextra:latest make pkg
+          ls -la build
       - uses: actions/upload-artifact@v4
         with:
           name: KatanaZERO-PS3-PKG
