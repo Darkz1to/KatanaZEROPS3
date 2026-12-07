@@ -1,22 +1,42 @@
-name: Build PKG
-on: [workflow_dispatch, push]
+name: Build PS3 Astro APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Descompactar e corrigir
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Localizar o projeto (aceita o .zip inteiro ou a pasta já extraída)
         run: |
-          mkdir -p build && unzip -o source.zip -d build
-          sed -i 's/p\.attr = 0;/p.attrib = 0;/' build/source/audio.cpp
-          sed -i 's/^LIBS .*/LIBS     := -ltiny3d -lpngdec -laudio -lsysmodule -lsysutil -lio -lrsx -lgcm_sys -lm/' build/Makefile
-          grep -n "^LIBS" build/Makefile
-      - name: Compilar (container ps3devextra)
-        run: |
-          docker pull flipacholas/ps3devextra:latest
-          docker run --rm -v "$PWD/build:/src" -w /src flipacholas/ps3devextra:latest sh -c 'make pkg || (echo "=== LIBS ==="; ls /usr/local/ps3dev/ppu/lib /usr/local/ps3dev/portlibs/ppu/lib; exit 1)'
-          ls -la build
+          if [ -f settings.gradle ]; then
+            echo "PROJ=." >> "$GITHUB_ENV"
+          else
+            Z=$(ls *.zip | head -n1)
+            mkdir -p _src && unzip -q "$Z" -d _src
+            echo "PROJ=$(dirname "$(find _src -name settings.gradle | head -n1)")" >> "$GITHUB_ENV"
+          fi
+      - name: Compilar
+        working-directory: ${{ env.PROJ }}
+        run: gradle assembleDebug --no-daemon
+      - name: Renomear APK
+        run: cp "${{ env.PROJ }}"/app/build/outputs/apk/debug/*.apk PS3-Astro.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: KatanaZERO-PS3-PKG
-          path: build/KatanaZERO-PS3.pkg
+          name: PS3-Astro-apk
+          path: PS3-Astro.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: PS3 Astro ${{ github.run_number }}
+          files: PS3-Astro.apk
